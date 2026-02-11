@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>AI LLM + Backoffice Media Server</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, sans-serif; }
+    body { margin: 0; background: #0f172a; color: #e5e7eb; }
+    header { padding: 0.75rem 1rem; background: #020617; border-bottom: 1px solid #1f2937; display: flex; justify-content: space-between; align-items: center; }
+    header h1 { margin: 0; font-size: 1rem; letter-spacing: .08em; text-transform: uppercase; color: #a5b4fc; }
+    header span { font-size: 0.8rem; color: #9ca3af; }
+
+    main { display: flex; height: calc(100vh - 52px); }
+
+    /* Left: LLM chat */
+    .panel { padding: 0.75rem; display: flex; flex-direction: column; }
+    .panel-left { width: 50%; border-right: 1px solid #1f2937; }
+    .panel-right { width: 50%; }
+
+    .chat-log { flex: 1; overflow-y: auto; padding: 0.5rem; border-radius: 0.5rem; background: #020617; border: 1px solid #111827; }
+    .msg { margin-bottom: 0.75rem; padding: 0.5rem 0.75rem; border-radius: 0.5rem; max-width: 90%; white-space: pre-wrap; word-wrap: break-word; }
+    .msg.user { background: #1d4ed8; align-self: flex-end; }
+    .msg.assistant { background: #111827; border: 1px solid #1f2937; align-self: flex-start; }
+    .msg.system { background: #0b1120; border: 1px dashed #1f2937; font-size: 0.8rem; color: #9ca3af; }
+
+    .chat-input-row { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
+    .chat-input-row textarea { flex: 1; resize: vertical; min-height: 2.5rem; max-height: 6rem; padding: 0.5rem; border-radius: 0.5rem; border: 1px solid #1f2937; background: #020617; color: #e5e7eb; }
+    .chat-input-row button { padding: 0.5rem 0.9rem; border-radius: 0.5rem; border: none; cursor: pointer; font-size: 0.9rem; }
+    .btn-primary { background: #22c55e; color: #022c22; font-weight: 600; }
+    .btn-primary:disabled { opacity: 0.5; cursor: default; }
+    .status { margin-top: 0.25rem; font-size: 0.75rem; color: #9ca3af; }
+
+    /* Right: Media server */
+    .media-layout { display: flex; flex: 1; gap: 0.75rem; }
+    .media-list { width: 45%; border-radius: 0.5rem; background: #020617; border: 1px solid #111827; display: flex; flex-direction: column; }
+    .media-list-header { padding: 0.5rem 0.75rem; border-bottom: 1px solid #111827; display: flex; justify-content: space-between; align-items: center; font-size: 0.85rem; color: #9ca3af; }
+    .media-items { flex: 1; overflow-y: auto; }
+    .media-item { padding: 0.5rem 0.75rem; border-bottom: 1px solid #020617; cursor: pointer; display: flex; justify-content: space-between; align-items: center; font-size: 0.85rem; }
+    .media-item:hover { background: #020617; }
+    .media-item.active { background: #1d283a; border-left: 3px solid #22c55e; }
+    .media-meta { display: flex; flex-direction: column; }
+    .media-title { font-weight: 500; }
+    .media-sub { font-size: 0.75rem; color: #9ca3af; }
+
+    .media-player { flex: 1; border-radius: 0.5rem; background: #020617; border: 1px solid #111827; padding: 0.75rem; display: flex; flex-direction: column; }
+    .media-player-header { display: flex; justify-content: space-between; align-items: center; font-size: 0.85rem; color: #9ca3af; margin-bottom: 0.5rem; }
+    .media-player-main { flex: 1; display: flex; flex-direction: column; gap: 0.5rem; }
+    video, audio { width: 100%; border-radius: 0.5rem; background: #000; }
+    .media-details { font-size: 0.8rem; color: #9ca3af; }
+    .media-actions { margin-top: 0.5rem; display: flex; gap: 0.5rem; flex-wrap: wrap; }
+    .btn-ghost { background: #020617; color: #e5e7eb; border: 1px solid #1f2937; padding: 0.35rem 0.7rem; border-radius: 999px; font-size: 0.75rem; cursor: pointer; }
+    .btn-ghost:hover { border-color: #4b5563; }
+
+    @media (max-width: 900px) {
+      main { flex-direction: column; height: auto; }
+      .panel-left, .panel-right { width: 100%; height: 50vh; }
+    }
+  </style>
+</head>
+<body>
+<header>
+  <h1>AI LLM · Backoffice Media Server</h1>
+  <span>Single-file admin console</span>
+</header>
+
+<main>
+  <!-- LLM CHAT PANEL -->
+  <section class="panel panel-left">
+    <div class="chat-log" id="chatLog">
+      <div class="msg system">
+        System: You are connected to the Backoffice Media Server. You can ask about media, generate descriptions, or draft metadata.
+      </div>
+    </div>
+    <div class="chat-input-row">
+      <textarea id="chatInput" placeholder="Ask the LLM about media, drafts, tags, summaries..."></textarea>
+      <button id="sendBtn" class="btn-primary">Send</button>
+    </div>
+    <div class="status" id="chatStatus">Idle</div>
+  </section>
+
+  <!-- MEDIA SERVER PANEL -->
+  <section class="panel panel-right">
+    <div class="media-layout">
+      <div class="media-list">
+        <div class="media-list-header">
+          <span>Media Library</span>
+          <button class="btn-ghost" id="refreshMediaBtn">Refresh</button>
+        </div>
+        <div class="media-items" id="mediaList">
+          <!-- Filled dynamically -->
+        </div>
+      </div>
+
+      <div class="media-player">
+        <div class="media-player-header">
+          <span id="playerTitle">No media selected</span>
+          <span id="playerStatus">Idle</span>
+        </div>
+        <div class="media-player-main">
+          <video id="videoPlayer" controls style="display:none"></video>
+          <audio id="audioPlayer" controls style="display:none"></audio>
+          <div class="media-details" id="mediaDetails">
+            Select an item from the library to preview and manage.
+          </div>
+          <div class="media-actions">
+            <button class="btn-ghost" id="analyzeBtn" disabled>Ask LLM about this media</button>
+            <button class="btn-ghost" id="genDescBtn" disabled>Generate description</button>
+            <button class="btn-ghost" id="genTagsBtn" disabled>Generate tags</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+  // =========================
+  // CONFIG: BACKEND CONTRACTS
+  // =========================
+  const API = {
+    // LLM chat endpoint: POST /api/chat { messages: [{role, content}, ...] }
+    chat: "/api/chat",
+
+    // Media list endpoint: GET /api/media
+    // Returns: [{ id, title, type, duration, size, createdAt, url, thumbnail?, tags? }, ...]
+    mediaList: "/api/media",
+
+    // Optional: track play or analytics
+    trackPlay: (id) => `/api/media/${encodeURIComponent(id)}/play`
+  };
+
+  // =========================
+  // LLM CHAT LOGIC
+  // =========================
+  const chatLogEl = document.getElementById("chatLog");
+  const chatInputEl = document.getElementById("chatInput");
+  const sendBtnEl = document.getElementById("sendBtn");
+  const chatStatusEl = document.getElementById("chatStatus");
+
+  const chatState = {
+    messages: [
+      { role: "system", content: "You are an assistant for a backoffice media server. Be concise and practical." }
+    ],
+    busy: false
+  };
+
+  function appendMessage(role, content) {
+    const div = document.createElement("div");
+    div.className = "msg " + (role === "user" ? "user" : role === "assistant" ? "assistant" : "system");
+    div.textContent = (role === "user" ? "You: " : role === "assistant" ? "AI: " : "System: ") + content;
+    chatLogEl.appendChild(div);
+    chatLogEl.scrollTop = chatLogEl.scrollHeight;
+  }
+
+  async function sendChatMessage(text) {
+    if (!text.trim() || chatState.busy) return;
+    chatState.busy = true;
+    sendBtnEl.disabled = true;
+    chatStatusEl.textContent = "Sending to LLM…";
+
+    chatState.messages.push({ role: "user", content: text });
+    appendMessage("user", text);
+
+    try {
+      const res = await fetch(API.chat, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: chatState.messages })
+      });
+
+      if (!res.ok) throw new Error("LLM error " + res.status);
+      const data = await res.json();
+      // Expect: { reply: string, messages?: [...] }
+      const reply = data.reply || "(No reply)";
+      chatState.messages.push({ role: "assistant", content: reply });
+      appendMessage("assistant", reply);
+      chatStatusEl.textContent = "Idle";
+    } catch (err) {
+      console.error(err);
+      appendMessage("system", "Error talking to LLM: " + err.message);
+      chatStatusEl.textContent = "Error";
+    } finally {
+      chatState.busy = false;
+      sendBtnEl.disabled = false;
+    }
+  }
+
+  sendBtnEl.addEventListener("click", () => {
+    const text = chatInputEl.value;
+    chatInputEl.value = "";
+    sendChatMessage(text);
+  });
+
+  chatInputEl.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      sendBtnEl.click();
+    }
+  });
+
+  // =========================
+  // MEDIA SERVER LOGIC
+  // =========================
+  const mediaListEl = document.getElementById("mediaList");
+  const refreshMediaBtn = document.getElementById("refreshMediaBtn");
+  const playerTitleEl = document.getElementById("playerTitle");
+  const playerStatusEl = document.getElementById("playerStatus");
+  const videoPlayerEl = document.getElementById("videoPlayer");
+  const audioPlayerEl = document.getElementById("audioPlayer");
+  const mediaDetailsEl = document.getElementById("mediaDetails");
+  const analyzeBtnEl = document.getElementById("analyzeBtn");
+  const genDescBtnEl = document.getElementById("genDescBtn");
+  const genTagsBtnEl = document.getElementById("genTagsBtn");
+
+  const mediaState = {
+    items: [],
+    selected: null
+  };
+
+  async function loadMediaList() {
+    playerStatusEl.textContent = "Loading media…";
+    mediaListEl.innerHTML = "";
+    try {
+      const res = await fetch(API.mediaList);
+      if (!res.ok) throw new Error("Media error " + res.status);
+      const data = await res.json();
+      mediaState.items = Array.isArray(data) ? data : [];
+      renderMediaList();
+      playerStatusEl.textContent = mediaState.items.length ? "Ready" : "No media";
+    } catch (err) {
+      console.error(err);
+      playerStatusEl.textContent = "Error loading media";
+      mediaListEl.innerHTML = `<div style="padding:0.75rem;font-size:0.8rem;color:#f97373;">${err.message}</div>`;
+    }
+  }
+
+  function renderMediaList() {
+    mediaListEl.innerHTML = "";
+    mediaState.items.forEach(item => {
+      const div = document.createElement("div");
+      div.className = "media-item" + (mediaState.selected && mediaState.selected.id === item.id ? " active" : "");
+      div.dataset.id = item.id;
+
+      const meta = document.createElement("div");
+      meta.className = "media-meta";
+
+      const title = document.createElement("div");
+      title.className = "media-title";
+      title.textContent = item.title || item.id;
+
+      const sub = document.createElement("div");
+      sub.className = "media-sub";
+      sub.textContent = `${item.type || "unknown"} · ${item.duration || "?"} · ${item.size || "?"}`;
+
+      meta.appendChild(title);
+      meta.appendChild(sub);
+
+      const date = document.createElement("div");
+      date.style.fontSize = "0.7rem";
+      date.style.color = "#6b7280";
+      date.textContent = item.createdAt || "";
+
+      div.appendChild(meta);
+      div.appendChild(date);
+
+      div.addEventListener("click", () => selectMedia(item.id));
+      mediaListEl.appendChild(div);
+    });
+  }
+
+  function selectMedia(id) {
+    const item = mediaState.items.find(m => m.id === id);
+    if (!item) return;
+    mediaState.selected = item;
+    renderMediaList();
+    updatePlayer(item);
+  }
+
+  function updatePlayer(item) {
+    playerTitleEl.textContent = item.title || item.id;
+    playerStatusEl.textContent = "Ready";
+
+    videoPlayerEl.style.display = "none";
+    audioPlayerEl.style.display = "none";
+    videoPlayerEl.src = "";
+    audioPlayerEl.src = "";
+
+    const url = item.url;
+    if (item.type && item.type.startsWith("video")) {
+      videoPlayerEl.style.display = "block";
+      videoPlayerEl.src = url;
+    } else if (item.type && item.type.startsWith("audio")) {
+      audioPlayerEl.style.display = "block";
+      audioPlayerEl.src = url;
+    } else {
+      mediaDetailsEl.textContent = "Unsupported media type: " + (item.type || "unknown");
+    }
+
+    mediaDetailsEl.textContent =
+      `ID: ${item.id}
+Type: ${item.type || "unknown"}
+Duration: ${item.duration || "?"}
+Size: ${item.size || "?"}
+Created: ${item.createdAt || "?"}
+Tags: ${(item.tags || []).join(", ") || "none"}`;
+
+    analyzeBtnEl.disabled = false;
+    genDescBtnEl.disabled = false;
+    genTagsBtnEl.disabled = false;
+
+    // Optional: track play
+    if (API.trackPlay) {
+      fetch(API.trackPlay(item.id), { method: "POST" }).catch(() => {});
+    }
+  }
+
+  // =========================
+  // LLM + MEDIA INTEGRATION
+  // =========================
+  function askLLMAboutSelected(promptPrefix) {
+    if (!mediaState.selected) return;
+    const m = mediaState.selected;
+    const baseContext =
+      `Media context:
+ID: ${m.id}
+Title: ${m.title || ""}
+Type: ${m.type || ""}
+Duration: ${m.duration || ""}
+Size: ${m.size || ""}
+Created: ${m.createdAt || ""}
+Tags: ${(m.tags || []).join(", ")}`;
+
+    const userPrompt = `${promptPrefix}\n\n${baseContext}`;
+    chatInputEl.value = userPrompt;
+    chatInputEl.focus();
+  }
+
+  analyzeBtnEl.addEventListener("click", () => {
+    askLLMAboutSelected("Analyze this media item and suggest improvements for metadata, categorization, and discoverability.");
+  });
+
+  genDescBtnEl.addEventListener("click", () => {
+    askLLMAboutSelected("Generate a concise, engaging description for this media item for an admin catalog.");
+  });
+
+  genTagsBtnEl.addEventListener("click", () => {
+    askLLMAboutSelected("Generate 10–15 short, comma-separated tags for this media item.");
+  });
+
+  refreshMediaBtn.addEventListener("click", loadMediaList);
+
+  // Initial load
+  loadMediaList();
+</script>
+</body>
+</html>
